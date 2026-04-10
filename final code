@@ -1,0 +1,210 @@
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
+
+#define BUTTON 4
+#define LED 2
+
+const char* ssid = "ESP32_DEMO";
+const char* password = "12345678";
+
+String botToken = "8763275240:AAGrPO0g8dQOOli1q5PMWnBLtmc4izGcHrM";
+
+// Your Chat IDs
+String chatID1 = "5824155957";
+String chatID2 = "7758157391";
+
+WiFiClientSecure client;
+
+unsigned long pressTime = 0;
+bool triggered = false;
+bool emergencyActive = false;
+unsigned long lastSentTime = 0;
+unsigned long lastBlinkTime = 0;
+
+bool ledState = false;
+
+void sendTelegram(String message);
+void sendToChat(String chatID, String message);
+String urlEncode(String str);   // <- Added
+
+void setup() {
+
+  pinMode(BUTTON, INPUT_PULLUP);
+  pinMode(LED, OUTPUT);
+
+  Serial.begin(115200);
+
+  Serial.println("Connecting to WiFi...");
+  WiFi.begin(ssid, password);
+
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+
+  Serial.println("\nWiFi Connected!");
+
+  client.setInsecure();
+}
+
+void loop() {
+
+  // Button Handling
+  if (digitalRead(BUTTON) == LOW) {
+
+    if (pressTime == 0) {
+      pressTime = millis();
+    }
+
+    // slow blink while holding
+    if (millis() - lastBlinkTime > 500) {
+      ledState = !ledState;
+      digitalWrite(LED, ledState);
+      lastBlinkTime = millis();
+    }
+
+    // long press (2 sec)
+    if ((millis() - pressTime > 2000) && !triggered) {
+
+      triggered = true;
+
+      if (!emergencyActive) {
+
+        Serial.println("🚨 EMERGENCY TRIGGERED");
+
+        for (int i = 0; i < 5; i++) {
+          digitalWrite(LED, HIGH);
+          delay(150);
+          digitalWrite(LED, LOW);
+          delay(150);
+        }
+
+        emergencyActive = true;
+
+        Serial.println("Emergency Started");
+
+        String message =
+        "🚨 EMERGENCY ALERT 🚨\n"
+        "Button Pressed\n"
+        "📍 Location:\n"
+        "https://maps.google.com/?q=28.473306,77.479917";
+
+        sendTelegram(message);
+
+      }
+      else {
+
+        Serial.println("🛑 EMERGENCY STOPPED");
+
+        emergencyActive = false;
+
+        for (int i = 0; i < 3; i++) {
+          digitalWrite(LED, HIGH);
+          delay(300);
+          digitalWrite(LED, LOW);
+          delay(300);
+        }
+
+        sendTelegram("✅ Emergency Stopped");
+      }
+    }
+
+  }
+  else {
+
+    pressTime = 0;
+    triggered = false;
+    digitalWrite(LED, LOW);
+
+  }
+
+  // Continuous Tracking
+  if (emergencyActive) {
+
+    if (millis() - lastSentTime > 30000) {
+
+      Serial.println("Sending Live Location");
+
+      String message =
+      "📍 LIVE LOCATION\n"
+      "https://maps.google.com/?q=28.473306,77.479917";
+
+      sendTelegram(message);
+
+      lastSentTime = millis();
+    }
+  }
+}
+
+
+// Send to Multiple Users
+
+void sendTelegram(String message) {
+
+  sendToChat(chatID1, message);
+  sendToChat(chatID2, message);
+
+}
+
+
+// Send to Individual Chat
+
+void sendToChat(String chatID, String message) {
+
+  if (WiFi.status() == WL_CONNECTED) {
+
+    HTTPClient http;
+
+    String url = "https://api.telegram.org/bot" + botToken +
+                 "/sendMessage?chat_id=" + chatID +
+                 "&text=" + urlEncode(message);   // FIX ADDED
+
+    http.begin(client, url);
+
+    int httpResponseCode = http.GET();
+
+    Serial.print("Telegram Response: ");
+    Serial.println(httpResponseCode);
+
+    http.end();
+  }
+}
+
+
+// URL Encoding Function (FIX FOR -5 ERROR)
+
+String urlEncode(String str) {
+  String encoded = "";
+  char c;
+  char code0;
+  char code1;
+
+  for (int i = 0; i < str.length(); i++) {
+
+    c = str.charAt(i);
+
+    if (isalnum(c)) {
+      encoded += c;
+    }
+    else {
+      code1 = (c & 0xf) + '0';
+      if ((c & 0xf) > 9) {
+        code1 = (c & 0xf) - 10 + 'A';
+      }
+
+      c = (c >> 4) & 0xf;
+      code0 = c + '0';
+
+      if (c > 9) {
+        code0 = c - 10 + 'A';
+      }
+
+      encoded += '%';
+      encoded += code0;
+      encoded += code1;
+    }
+  }
+
+  return encoded;
+}
